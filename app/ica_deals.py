@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 ICA_STORE_ID = 13422
 ICA_OFFERS_API = f"https://apimgw-pub.ica.se/sverige/digx/offerreader/v1/offers/store/{ICA_STORE_ID}"
-ICA_TOKEN_PAGE = "https://www.ica.se/butiker/maxi/ostersund/maxi-ica-stormarknad-ostersund-1003733/erbjudanden/"
+ICA_TOKEN_PAGE = "https://www.ica.se/erbjudanden/maxi-ica-stormarknad-ostersund-1003733/"
 
 _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -40,7 +40,7 @@ _NON_FOOD_WORDS = [
 def _get_public_token() -> str | None:
     """Hämtar en anonym access token från ICAs butikssida."""
     try:
-        resp = requests.get(ICA_TOKEN_PAGE, timeout=15, headers={
+        resp = requests.get(ICA_TOKEN_PAGE, timeout=15, allow_redirects=True, headers={
             "User-Agent": _USER_AGENT,
         })
         resp.raise_for_status()
