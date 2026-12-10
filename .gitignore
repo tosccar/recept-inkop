@@ -6,3 +6,4 @@ recipes.db
 recipe_images/
 recipes_pdf/
 .claude/
+*.log
