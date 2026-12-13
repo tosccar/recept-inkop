@@ -362,6 +362,13 @@ _GROUP_WEIGHTS = {
 }
 
 
+# Erbjudanden som bara får matcha på exakt produktnamn, aldrig på delord:
+# de liknar en råvara till namnet men är något annat ("bröd" -> knäckebröd,
+# "majs" -> majskakor, "sallad" -> marina sallader/röror).
+_DEAL_NO_PARTIAL = ("knäckebröd", "majskakor", "riskakor", "popcorn",
+                    "marina sallader", "röror", "chokladkaka", "pepparkakor")
+
+
 def _ingredient_matches_deal(ing_name: str, deal_name: str) -> bool:
     """Smart matchning med ordgränser och blocklista."""
     import re
@@ -373,6 +380,9 @@ def _ingredient_matches_deal(ing_name: str, deal_name: str) -> bool:
     deal_product = deal_lower.split(",")[0].strip()
     if ing_lower == deal_product:
         return True
+
+    if any(p in deal_product for p in _DEAL_NO_PARTIAL):
+        return False
 
     # Matcha ingrediensen som eget ord
     pattern = r'(?:^|[\s\-])' + re.escape(ing_lower) + r'(?:$|[\s\-,])'
@@ -427,6 +437,11 @@ def match_recipes_to_deals(db: Session) -> list[dict]:
     deal_names = [d.product_name.lower() for d in deals]
     deal_map = {d.product_name.lower(): d for d in deals}
 
+    # AI-matchningar (veckans) fångar det textmatchningen missar,
+    # t.ex. "köttfärs" -> "Umamifärs av fläsk".
+    from app.deal_matcher import get_all_ai_matches
+    ai_matches = get_all_ai_matches(db)
+
     recipes = db.query(Recipe).options(
         joinedload(Recipe.ingredients),
         joinedload(Recipe.tags),
@@ -437,22 +452,30 @@ def match_recipes_to_deals(db: Session) -> list[dict]:
     for recipe in recipes:
         matched_ingredients = []
         weighted_score = 0
+        seen = set()  # samma ingrediens kan stå flera gånger i ett recept
         for ing in recipe.ingredients:
-            ing_name = ing.name.lower()
-            if _is_trivial_ingredient(ing_name):
+            ing_name = ing.name.lower().strip()
+            if _is_trivial_ingredient(ing_name) or ing_name in seen:
                 continue
+            deal = None
             for deal_name in deal_names:
                 if _ingredient_matches_deal(ing_name, deal_name):
-                    weight = _GROUP_WEIGHTS.get(ing.group_name or "", 1)
-                    matched_ingredients.append({
-                        "ingredient": ing.name,
-                        "deal": deal_map[deal_name].product_name,
-                        "price": deal_map[deal_name].price,
-                        "original_price": deal_map[deal_name].original_price,
-                        "weight": weight,
-                    })
-                    weighted_score += weight
+                    deal = deal_map[deal_name]
                     break
+            if deal is None and ing_name in ai_matches:
+                deal = deal_map.get(ai_matches[ing_name]["deal"].lower())
+            if deal is None:
+                continue
+            seen.add(ing_name)
+            weight = _GROUP_WEIGHTS.get(ing.group_name or "", 1)
+            matched_ingredients.append({
+                "ingredient": ing.name,
+                "deal": deal.product_name,
+                "price": deal.price,
+                "original_price": deal.original_price,
+                "weight": weight,
+            })
+            weighted_score += weight
 
         if matched_ingredients:
             matches.append({

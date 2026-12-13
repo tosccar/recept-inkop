@@ -8,6 +8,7 @@ måndagar) och skickar erbjudandena till produktionsappen via dess API:
     1. hämtar erbjudandena från ICA:s butikssida (app.ica_deals)
     2. POST /api/deals/clear-week   – tömmer innevarande vecka
     3. POST /api/deals              – ett anrop per erbjudande
+    4. POST /api/deals/ai-match     – AI-matchning ingredienser -> erbjudanden
 
     python -I hamta_erbjudanden.py            hämta och skicka
     python -I hamta_erbjudanden.py --torr     hämta och visa, skicka inget
@@ -83,6 +84,15 @@ def skicka(deals: list[dict]) -> int:
         })
         r.raise_for_status()
         sparade += 1
+
+    # AI-matchningen (ingredienser -> erbjudanden) görs på servern. Ett fel
+    # här stoppar inget: textmatchningen fungerar ändå.
+    try:
+        r = s.post(f"{APP_URL}/api/deals/ai-match", timeout=600)
+        r.raise_for_status()
+        log.info("AI-matchningar för veckan: %s", r.json().get("ai_matches"))
+    except requests.RequestException as e:
+        log.warning("AI-matchningen misslyckades (textmatchningen gäller ändå): %s", e)
     return sparade
 
 

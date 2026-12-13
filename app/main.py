@@ -438,6 +438,17 @@ def api_taste_profile(db: Session = Depends(get_db)):
     return crud.get_taste_profile(db)
 
 
+@app.get("/api/suggestions")
+def api_list_suggestions(limit: int = 12, db: Session = Depends(get_db)):
+    """De senaste förslagen, nyast först (för veckoforslag.py)."""
+    rows = crud.get_all_suggestions(db, limit=max(1, min(limit, 100)))
+    return [{
+        "id": s.id, "year": s.year, "week": s.week_number, "category": s.category,
+        "status": s.status, "recipe_name": s.recipe_name,
+        "description": s.description, "reason": s.reason,
+    } for s in rows]
+
+
 @app.post("/api/suggestions")
 def api_create_suggestion(
     recipe_name: str = Form(...),
@@ -544,6 +555,20 @@ async def deals_fetch_and_redirect(db: Session = Depends(get_db)):
     return RedirectResponse("/deals", status_code=303)
 
 
+@app.post("/api/deals/ai-match")
+async def api_deals_ai_match(db: Session = Depends(get_db)):
+    """Gör om veckans AI-matchning mellan ingredienser och erbjudanden.
+
+    Anropas av hamta_erbjudanden.py på hemdatorn efter att erbjudandena
+    skickats (ica.se svarar 403 till servern, så hämtningen sker där).
+    """
+    import asyncio
+    from app.deal_matcher import generate_ai_matches
+    loop = asyncio.get_event_loop()
+    saved = await loop.run_in_executor(None, lambda: generate_ai_matches(db, force=True))
+    return {"ai_matches": saved}
+
+
 @app.post("/api/deals/clear-week")
 def api_clear_deals(
     week_number: int = Form(0),
@@ -570,6 +595,7 @@ def api_deal_matches(db: Session = Depends(get_db)):
             "category": m["recipe"].category,
             "avg_rating": m["recipe"].avg_rating,
             "matched_count": m["matched_count"],
+            "weighted_score": m["weighted_score"],
             "total_ingredients": m["total_ingredients"],
             "match_pct": m["match_pct"],
             "matched_ingredients": m["matched_ingredients"],

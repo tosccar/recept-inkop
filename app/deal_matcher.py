@@ -9,13 +9,22 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
-def generate_ai_matches(db) -> int:
+_AI_BATCH = 200  # ingredienser per anrop till Claude
+
+
+def generate_ai_matches(db, force: bool = False) -> int:
     """Genererar AI-matchningar mellan alla unika ingredienser och veckans erbjudanden.
+
+    Ingredienserna skickas i omgångar om _AI_BATCH, så att alla kommer med
+    (tidigare skickades bara de 200 första i bokstavsordning). Bara
+    ingrediensnamn och produktnamn skickas, inga personuppgifter.
+
+    force=True tar bort veckans tidigare AI-matchningar först, t.ex. när
+    erbjudandena har hämtats på nytt.
 
     Returnerar antal matchningar som sparades.
     """
-    from app.models import Recipe, Ingredient, Deal, DealMatch
-    from sqlalchemy.orm import joinedload
+    from app.models import Ingredient, Deal, DealMatch
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
@@ -25,13 +34,15 @@ def generate_ai_matches(db) -> int:
     now = datetime.now(timezone.utc)
     year, week, _ = now.isocalendar()
 
-    # Kolla om vi redan har matchningar för denna vecka
-    existing = db.query(DealMatch).filter(
-        DealMatch.year == year, DealMatch.week_number == week
-    ).count()
-    if existing > 0:
-        logger.info(f"AI-matchningar finns redan för v{week} ({existing} st)")
-        return existing
+    week_filter = (DealMatch.year == year, DealMatch.week_number == week)
+    if force:
+        db.query(DealMatch).filter(*week_filter).delete()
+        db.commit()
+    else:
+        existing = db.query(DealMatch).filter(*week_filter).count()
+        if existing > 0:
+            logger.info(f"AI-matchningar finns redan för v{week} ({existing} st)")
+            return existing
 
     # Hämta veckans erbjudanden
     deals = db.query(Deal).filter(Deal.year == year, Deal.week_number == week).all()
@@ -40,42 +51,32 @@ def generate_ai_matches(db) -> int:
 
     # Hämta alla unika ingredienser
     ingredients = db.query(Ingredient.name).distinct().all()
-    unique_ings = sorted(set(ing[0].strip().lower() for ing in ingredients if ing[0].strip()))
+    unique_ings = sorted(set(ing[0].strip().lower() for ing in ingredients if ing[0] and ing[0].strip()))
 
     # Filtrera triviala
     from app.crud import _TRIVIAL_INGREDIENTS
     unique_ings = [i for i in unique_ings if i not in _TRIVIAL_INGREDIENTS]
+    known_ings = set(unique_ings)
 
-    # Bygg deal-lista
-    deal_list = [f"{d.product_name} ({d.price})" for d in deals]
+    # Erbjudandena numreras, så att svaret kan kopplas till exakt rätt rad
+    deal_list = [f"{n}. {d.product_name} ({d.price})" for n, d in enumerate(deals, 1)]
 
-    # Skicka till Claude
-    matches = _ask_claude_for_matches(api_key, unique_ings, deal_list)
-    if not matches:
-        return 0
-
-    # Spara matchningar
-    deal_map = {d.product_name.lower(): d for d in deals}
     saved = 0
-    for match in matches:
-        ingredient = match.get("ingredient", "").lower().strip()
-        deal_name = match.get("deal", "").strip()
-
-        # Hitta deal-objektet
-        deal = None
-        for dname, d in deal_map.items():
-            if deal_name.lower() in dname or dname in deal_name.lower():
-                deal = d
-                break
-
-        if not deal:
-            # Försök matcha på produktnamn
-            for d in deals:
-                if deal_name.lower() in d.product_name.lower():
-                    deal = d
-                    break
-
-        if deal and ingredient:
+    seen = set()
+    for i in range(0, len(unique_ings), _AI_BATCH):
+        batch = unique_ings[i:i + _AI_BATCH]
+        for match in _ask_claude_for_matches(api_key, batch, deal_list):
+            ingredient = str(match.get("ingredient", "")).lower().strip()
+            try:
+                nr = int(match.get("deal_nr"))
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= nr <= len(deals):
+                continue
+            deal = deals[nr - 1]
+            if ingredient not in known_ings or ingredient in seen:
+                continue
+            seen.add(ingredient)
             db.add(DealMatch(
                 ingredient=ingredient,
                 deal_product=deal.product_name,
@@ -86,7 +87,7 @@ def generate_ai_matches(db) -> int:
             saved += 1
 
     db.commit()
-    logger.info(f"Sparade {saved} AI-matchningar för v{week}")
+    logger.info(f"Sparade {saved} AI-matchningar för v{week} ({len(unique_ings)} ingredienser, {len(deals)} erbjudanden)")
     return saved
 
 
@@ -96,8 +97,8 @@ def _ask_claude_for_matches(api_key: str, ingredients: list[str], deals: list[st
     from app.claude_client import claude_request_kwargs, response_text
 
     # Begränsa storlek
-    ing_text = "\n".join(f"- {i}" for i in ingredients[:200])
-    deal_text = "\n".join(f"- {d}" for d in deals)
+    ing_text = "\n".join(f"- {i}" for i in ingredients)
+    deal_text = "\n".join(deals)
 
     prompt = f"""Jag har en lista med ingredienser från mina recept och en lista med veckans erbjudanden från ICA.
 
@@ -111,9 +112,11 @@ REGLER:
 - Mejeriprodukter: "grädde" matchar "vispgrädde", "mjölk" matchar "laktosfri mjölk"
 - Grönsaker: "tomater" matchar "plommontomater", "paprika" matchar "röd paprika"
 - Matcha INTE om produkterna är fundamentalt olika
+- Snacks, kex, kakor, godis och färdiga röror matchar INTE råvaror: "bröd" matchar inte knäckebröd, "majs" inte majskakor
 
-Returnera BARA en JSON-lista:
-[{{"ingredient": "ingrediensnamn", "deal": "erbjudandenamn"}}]
+Returnera BARA en JSON-lista, där deal_nr är erbjudandets nummer i listan nedan
+och ingredient är ingrediensen exakt som den står i listan:
+[{{"ingredient": "ingrediensnamn", "deal_nr": 12}}]
 
 Om ingen matchning finns för en ingrediens, hoppa över den.
 
