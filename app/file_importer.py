@@ -68,10 +68,29 @@ def _extract_pdf(filepath: str) -> str:
 
 
 def _extract_docx(filepath: str) -> str:
-    """Extraherar text från .docx."""
+    """Extraherar text från .docx: stycken och tabeller i dokumentets ordning."""
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
     try:
         doc = Document(filepath)
-        return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+        lines = []
+        for el in doc.element.body.iterchildren():
+            tag = el.tag.rsplit("}", 1)[-1]
+            if tag == "p":
+                text = Paragraph(el, doc).text
+                if text.strip():
+                    lines.append(text)
+            elif tag == "tbl":
+                # Ingredienser ligger ofta i tabeller; en rad per tabellrad, celler åtskilda.
+                for row in Table(el, doc).rows:
+                    cells = []
+                    for cell in row.cells:
+                        t = cell.text.strip()
+                        if t and (not cells or cells[-1] != t):  # sammanslagna celler upprepas
+                            cells.append(t)
+                    if cells:
+                        lines.append("  ".join(cells))
+        return "\n".join(lines)
     except Exception as e:
         logger.error(f"DOCX-fel {filepath}: {e}")
         return None
@@ -143,14 +162,9 @@ def convert_to_pdf(filepath: str, output_dir: str) -> str | None:
         if not line:
             pdf.ln(4)
             continue
-        cleaned = _pdf_clean(line)
-        # Bryt för långa ord som inte får plats
-        if len(cleaned) > 80:
-            cleaned = cleaned[:200]
-        try:
-            pdf.multi_cell(0, 6, cleaned)
-        except Exception:
-            pass
+        # multi_cell lämnar annars markören vid högerkanten, så nästa rad fick ingen
+        # bredd och föll bort: bara första raden i varje stycke kom med i PDF:en.
+        pdf.multi_cell(0, 6, _pdf_clean(line), new_x="LMARGIN", new_y="NEXT")
 
     safe_name = re.sub(r'[^\w\s\-]', '', title).strip().replace(' ', '_')[:60]
     out_path = os.path.join(output_dir, f"{safe_name}.pdf")

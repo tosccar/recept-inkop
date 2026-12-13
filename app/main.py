@@ -315,6 +315,8 @@ def serve_recipe_file(recipe_id: int, db: Session = Depends(get_db)):
     filename = recipe.pdf_path
     # Sök filen i DATA_DIR/recipes_pdf/ och lokalt
     search_paths = [
+        # Äldre webbimporter sparade en absolut sökväg i containern (/app/recipes_pdf/...).
+        os.path.join(DATA_DIR, "recipes_pdf", os.path.basename(filename)),
         os.path.join(DATA_DIR, "recipes_pdf", filename),
         os.path.join(PDF_DIR, filename),
         filename,  # Absolut sökväg (bakåtkompatibilitet)

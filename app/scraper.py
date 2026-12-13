@@ -6,7 +6,10 @@ import requests
 from recipe_scrapers import scrape_html
 from fpdf import FPDF
 
-PDF_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "recipes_pdf")
+# Under DATA_DIR (den beständiga volymen i Docker), annars försvinner PDF:erna vid omstart.
+PDF_DIR = os.path.join(
+    os.environ.get("DATA_DIR", os.path.dirname(os.path.dirname(__file__))), "recipes_pdf"
+)
 os.makedirs(PDF_DIR, exist_ok=True)
 
 

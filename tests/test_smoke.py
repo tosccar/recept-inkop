@@ -306,6 +306,57 @@ def test_docx_import_and_convert(tmp_path):
     assert pdf and os.path.getsize(pdf) > 0
 
 
+def test_convert_to_pdf_keeps_every_line_and_table(tmp_path):
+    """Tidigare kom bara första raden i varje stycke med (multi_cell lämnade markören till höger)."""
+    import fitz
+    from docx import Document
+    from app.file_importer import convert_to_pdf
+
+    path = tmp_path / "Kanelbullar.docx"
+    doc = Document()
+    doc.add_paragraph("Ingredienser")
+    for rad in ("50 g jäst", "5 dl mjölk", "150 g smör", "1 dl socker"):
+        doc.add_paragraph(rad)
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "2 tsk", "kanel"
+    table.cell(1, 0).text, table.cell(1, 1).text = "1", "ägg till pensling"
+    doc.add_paragraph("")
+    doc.add_paragraph("Grädda i 250 grader " + "i ungefär åtta minuter " * 8)
+    doc.add_paragraph("Låt svalna på galler.")
+    doc.save(path)
+
+    pdf = convert_to_pdf(str(path), str(tmp_path))
+    with fitz.open(pdf) as d:
+        text = " ".join("".join(p.get_text() for p in d).split())
+    for bit in ("50 g jäst", "5 dl mjölk", "150 g smör", "1 dl socker", "2 tsk kanel",
+                "ägg till pensling", "Låt svalna på galler."):
+        assert bit in text, f"saknas i PDF: {bit}"
+    assert text.count("åtta minuter") == 8
+
+
+def test_web_pdf_saved_in_data_dir_and_old_path_served(client, data_dir, make_recipe):
+    """Webbimportens PDF ska hamna i den beständiga datamappen, och äldre rader med
+    absolut containersökväg (/app/recipes_pdf/...) ska fortfarande kunna visas."""
+    from app import scraper
+    from app.database import SessionLocal
+    from app.models import Recipe
+
+    assert os.path.commonpath([scraper.PDF_DIR, data_dir]) == data_dir
+
+    os.makedirs(os.path.join(data_dir, "recipes_pdf"), exist_ok=True)
+    with open(os.path.join(data_dir, "recipes_pdf", "Gammal_sokvag.pdf"), "wb") as f:
+        f.write(b"%PDF-1.4 test")
+    rid = make_recipe(name="Recept med gammal sökväg")
+    db = SessionLocal()
+    try:
+        db.get(Recipe, rid).pdf_path = "/app/recipes_pdf/Gammal_sokvag.pdf"
+        db.commit()
+    finally:
+        db.close()
+    resp = client.get(f"/recipe/{rid}/file")
+    assert resp.status_code == 200 and resp.content.startswith(b"%PDF")
+
+
 _RECIPE_HTML = """<!doctype html><html lang="sv"><head><title>Pannkakor</title>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "Recipe", "name": "Laktosfria pannkakor",
