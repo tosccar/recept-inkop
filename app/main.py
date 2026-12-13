@@ -238,7 +238,6 @@ async def edit_recipe(
     recipe_id: int,
     name: str = Form(...),
     source_type: str = Form("url"),
-    source_link: str = Form(""),
     servings: int = Form(4),
     category: str = Form(""),
     notes: str = Form(""),
@@ -246,6 +245,9 @@ async def edit_recipe(
     db: Session = Depends(get_db),
 ):
     form = await request.form()
+    # Saknas fältet: behåll befintlig källänk (None). Tomt fält: ta bort länken.
+    # Läses direkt från formuläret, eftersom FastAPI gör om "" till standardvärdet.
+    source_link = form.get("source_link")
     tags_list = form.getlist("tags")
     tags_str = ", ".join(tags_list)
     ingredients = json.loads(ingredients_json)

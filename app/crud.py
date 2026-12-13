@@ -114,7 +114,7 @@ def create_recipe(db: Session, name: str, source_type: str, source_link: str,
 
 
 def update_recipe(db: Session, recipe_id: int, name: str, source_type: str,
-                   source_link: str, servings: int, category: str, notes: str,
+                   source_link: str | None, servings: int, category: str, notes: str,
                    ingredients: list[dict], tags_str: str) -> Recipe | None:
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
@@ -122,7 +122,8 @@ def update_recipe(db: Session, recipe_id: int, name: str, source_type: str,
 
     recipe.name = name
     recipe.source_type = source_type
-    recipe.source_link = source_link or None
+    if source_link is not None:  # None = behåll befintlig länk
+        recipe.source_link = source_link or None
     recipe.servings = servings
     recipe.category = category or None
     recipe.notes = notes or None

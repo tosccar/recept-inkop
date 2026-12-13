@@ -108,6 +108,43 @@ def test_recipe_flow(client, make_recipe):
     assert dup["duplicates"] and dup["duplicates"][0]["id"] == rid
 
 
+def test_edit_keeps_source_link(client):
+    """Redigering får inte radera källänken (formuläret skickade den inte tidigare)."""
+    link = "https://example.test/recept/lax"
+    resp = client.post("/add", data={
+        "name": "Lax med källänk", "source_type": "url", "source_link": link,
+        "ingredients_json": json.dumps([{"name": "lax", "quantity": "400 g"}]),
+    })
+    rid = int(resp.headers["location"].rsplit("/", 1)[-1])
+
+    def saved_link():
+        from app.database import SessionLocal
+        from app.models import Recipe
+        db = SessionLocal()
+        try:
+            return db.get(Recipe, rid).source_link
+        finally:
+            db.close()
+
+    # Formuläret bär med sig länken som dolt fält.
+    form = client.get(f"/recipe/{rid}/edit").text
+    assert f'name="source_link" value="{link}"' in form
+
+    # Ett anrop utan fältet (t.ex. äldre formulär eller skript) behåller länken.
+    client.post(f"/recipe/{rid}/edit", data={
+        "name": "Lax med källänk", "source_type": "url",
+        "ingredients_json": json.dumps([{"name": "lax", "quantity": "500 g"}]),
+    })
+    assert saved_link() == link
+
+    # Ett uttryckligen tomt fält tar bort länken.
+    client.post(f"/recipe/{rid}/edit", data={
+        "name": "Lax med källänk", "source_type": "url", "source_link": "",
+        "ingredients_json": "[]",
+    })
+    assert saved_link() is None
+
+
 def test_add_requires_name(client):
     resp = client.post("/add", data={"ingredients_json": "[]"})
     assert resp.status_code == 422
