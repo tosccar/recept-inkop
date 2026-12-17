@@ -25,6 +25,21 @@ Ett steg i taget.
    `docker inspect -f '{{.State.Health.Status}}' recept-inkop` ger `healthy`.
 4. Tillbaka till förra versionen: `docker tag recept-inkop:fore-ÅÅÅÅ-MM-DD recept-inkop:latest && docker compose up -d`.
 
+### Återgångspunkter
+
+Nyast först. Taggarna finns bara på servern (`docker images recept-inkop`).
+
+| Tagg | Är versionen före | Datum |
+|---|---|---|
+| `recept-inkop:fore-tolkning-2026-12-17` | Rättningen av AI-matchningens tolkning av Claudes svar (`6d46773`). Varje lista i svaret läses nu för sig; förut föll en hel omgång när svaret hade mer än en lista. Vecka 51 gick från 110 till 134 matchningar | 2026-12-17 |
+| `recept-inkop:fore-hardning-2026-12-17` | Härdningen (se avsnittet Härdning). Imagen har CVE-rättningen men kör utan härdning | 2026-12-17 |
+| `recept-inkop:fore-cve-2026-12-17` | CVE-rättningen av `passwd` och `login.defs` | 2026-12-17 |
+
+Går du tillbaka förbi `fore-tolkning-2026-12-17` kommer det gamla felet i AI-matchningen tillbaka. Går du
+förbi `fore-hardning-2026-12-17` räcker inte taggen: härdningen står i `docker-compose.yml`, så även
+filens version från före `dc9ddbf` behövs. Appen kör då som root igen, och filer den skapar i `data/` ägs av
+root och måste byta ägare (kommandot under Härdning) innan härdningen slås på igen.
+
 ## Tester
 
 Körs i den byggda imagen. Kommandot står överst i `tests/test_smoke.py`. Imagen saknar pip och kör som
