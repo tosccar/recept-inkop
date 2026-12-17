@@ -1,5 +1,8 @@
 FROM python:3.12-slim
 
+# Filsystemet är skrivskyddat när appen kör (docker-compose.yml), så Python ska inte försöka spara .pyc.
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
 # Hämta Debians säkerhetsrättningar som basimagen ännu inte har tagit in.
 # Bygg med `docker compose build --pull --no-cache`, annars återanvänds det här
 # steget från cachen och nya rättningar kommer inte med.
@@ -18,11 +21,18 @@ RUN pip install --no-cache-dir --root-user-action=ignore pip==26.3 \
     && pip uninstall -y --root-user-action=ignore pip
 
 COPY app/ app/
-COPY upload_temp/ /tmp/upload_temp/
+# Inte under /tmp: där monteras ett tomt tmpfs när appen kör, och mappen skulle döljas.
+COPY upload_temp/ /app/upload_temp/
 
 # Kopiera uppladdade filer till persistent disk vid start
 COPY start.sh .
 RUN chmod +x start.sh
+
+# Kör inte som root. Numret 1000 är kontot customer på No-Ack, som äger ./data på servern,
+# så appen kan skriva där utan att någon ändrar ägare på värden.
+RUN useradd --uid 1000 --create-home app \
+    && mkdir -p /data && chown app:app /data
+USER app
 
 EXPOSE 8080
 

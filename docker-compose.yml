@@ -16,6 +16,23 @@ services:
       - "8080"
     networks:
       - web
+    # Härdning som DSO-rapportgenerator och Familjedashboard (2026-12-17). Appen skriver bara
+    # i /data (databas, bilder, PDF:er, Keep-token) och /tmp (nedladdade receptbilder).
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Så att en tung PDF eller bild inte kan svälta grannarna på servern (knappt 1 GB minne).
+    mem_limit: 512m
+    cpus: "1.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python3", "-c", "import socket; s=socket.socket(); s.settimeout(3); s.connect(('127.0.0.1',8080)); s.close()"]
       interval: 30s

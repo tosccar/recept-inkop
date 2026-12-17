@@ -8,10 +8,11 @@ Täcker det som berörs av beroendeuppdateringar: inloggning, sidmallar
 Kör i samma miljö som produktion (Docker-imagen), från projektmappen:
 
     docker build -t recept-inkop:test .
-    docker run --rm -v "$PWD/tests:/app/tests:ro" recept-inkop:test sh -c \
+    docker run --rm --user root -v "$PWD/tests:/app/tests:ro" recept-inkop:test sh -c \
         "python -m ensurepip >/dev/null && python -m pip install -q pytest==9.2.0 httpx==0.28.1 && python -m pytest -q tests"
 
 Imagen saknar pip (tas bort i Dockerfile), därför `ensurepip` i den tillfälliga testcontainern.
+`--user root` behövs för att installera testverktygen, eftersom imagen annars kör som användaren app.
 """
 import io
 import json
