@@ -133,22 +133,38 @@ ERBJUDANDEN:
             messages=[{"role": "user", "content": prompt}],
         )
 
-        response = response_text(msg)
-
-        # Parsa JSON
-        if "```" in response:
-            lines = [l for l in response.split("\n") if not l.strip().startswith("```")]
-            response = "\n".join(lines).strip()
-
-        start = response.find("[")
-        end = response.rfind("]") + 1
-        if start >= 0 and end > start:
-            return json.loads(response[start:end])
+        return _parse_matches(response_text(msg))
 
     except Exception as e:
         logger.error(f"Claude matchnings-fel: {e}")
 
     return []
+
+
+def _parse_matches(response: str) -> list[dict]:
+    """Läser matchningarna ur Claudes svar.
+
+    Svaret kan ha kodstaket, text runt listan eller flera listor efter varandra.
+    Förut lästes allt från första [ till sista ], och då föll hela omgången
+    ("Extra data") så fort svaret hade mer än en lista. Nu läses varje lista
+    för sig, och det som inte går att läsa hoppas över. Varje matchning
+    kontrolleras ändå i generate_ai_matches.
+    """
+    decoder = json.JSONDecoder()
+    matches: list[dict] = []
+    pos = response.find("[")
+    while pos >= 0:
+        try:
+            value, end = decoder.raw_decode(response, pos)
+        except json.JSONDecodeError:
+            pos = response.find("[", pos + 1)
+            continue
+        if isinstance(value, list):
+            matches.extend(m for m in value if isinstance(m, dict))
+        pos = response.find("[", end)
+    if not matches and response.strip():
+        logger.warning("Claude-svaret innehöll ingen läsbar matchningslista")
+    return matches
 
 
 def get_ai_match(db, ingredient_name: str) -> dict | None:
